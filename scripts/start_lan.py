@@ -34,6 +34,9 @@ def _local_ip() -> str | None:
 
 def _build_frontend() -> None:
     frontend = ROOT / "frontend"
+    # The LAN release ships the production build instead of the Node project.
+    if not (frontend / "package.json").is_file() and (frontend / "dist" / "index.html").is_file():
+        return
     build_env = os.environ.copy()
     build_env["VITE_API_BASE_URL"] = ""  # Same-origin API is required on phones.
     npm = shutil.which("npm")

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">有研在先 · 正式版</string>
+    <string name="title_activity_main">有研在先</string>
+    <string name="package_name">com.kaoyan.agent.release</string>
+    <string name="custom_url_scheme">com.kaoyan.agent.release</string>
+</resources>
