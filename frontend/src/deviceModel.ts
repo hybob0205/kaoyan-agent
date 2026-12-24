@@ -1,3 +1,5 @@
+import { randomId } from './randomId.ts'
+
 export const deviceModelConfigKey = 'kaoyan-device-model-v1'
 export const deviceModelKeyKey = 'kaoyan-device-model-key-v1'
 export const deviceModelProfilesKey = 'kaoyan-device-model-profiles-v1'
@@ -78,7 +80,7 @@ export function saveDeviceModelProfile(input: DeviceModelProfile, key: string): 
   const name = input.name.trim().slice(0, 60)
   if (!name) throw new Error('请填写配置名称')
   const profiles = readDeviceModelProfiles()
-  const id = input.id || crypto.randomUUID()
+  const id = input.id || randomId()
   if (profiles.items.length >= 20 && !profiles.items.some((item) => item.id === id)) throw new Error('最多保存 20 个模型配置')
   const item = { ...config, id, name }
   const items = profiles.items.some((saved) => saved.id === id)

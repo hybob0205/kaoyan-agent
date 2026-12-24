@@ -34,6 +34,8 @@ def test_mistake_snapshot_excludes_model_secret(client: TestClient, monkeypatch)
     saved = client.put(path, headers=headers, json={"expected_version": 0, "data": {prefix + "shicuo-mistakes-v1": "[]"}})
     assert saved.status_code == 200, saved.text
     assert "API_KEY" not in saved.text
+    synced = client.put(path, headers=headers, json={"expected_version": 1, "data": {prefix + "shicuo-hub-sync-v1": "{}"}})
+    assert synced.status_code == 200, synced.text
 
 
 def test_schedule_is_account_scoped_and_rejects_bad_dates(client: TestClient) -> None:

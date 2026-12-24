@@ -61,7 +61,8 @@ export default function DeviceModelSettings({ onClose, onChange }: { onClose: ()
       const url = new URL(draft.base_url)
       if (!['http:', 'https:'].includes(url.protocol) || !draft.model.trim()) throw new Error('请先填写有效的接口地址和模型名称')
       const endpoint = `${url.href.replace(/\/+$/, '')}/chat/completions`
-      const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey || 'device-no-key'}` }
+      const trimmedKey = apiKey.trim()
+      const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(trimmedKey ? { Authorization: `Bearer ${trimmedKey}` } : {}) }
       const data = { model: draft.model.trim(), stream: false, max_tokens: 16, messages: [{ role: 'user', content: '请回复：连接成功' }] }
       if (Capacitor.isNativePlatform()) {
         const response = await CapacitorHttp.post({ url: endpoint, headers, data, connectTimeout: 10000, readTimeout: 30000 })

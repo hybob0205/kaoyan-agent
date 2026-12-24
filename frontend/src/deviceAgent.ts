@@ -123,8 +123,8 @@ export async function askDeviceAgent(data: LocalAgentData, question: string, onD
   const config = readDeviceModelConfig()
   if (!config) throw new Error('请先在首页的“模型设置”中添加接口')
   if (!navigator.onLine) throw new Error('设备当前离线；学习记录仍可查看，AI 对话需要连接模型')
-  const key = readDeviceModelKey()
-  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${key || 'device-no-key'}` }
+  const key = readDeviceModelKey().trim()
+  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...(key ? { Authorization: `Bearer ${key}` } : {}) }
   const body = { model: config.model, temperature: config.temperature, stream: true,
     messages: [
       { role: 'system', content: `你是中文考研学习助手。仅依据下列本机学习数据给出个性化建议；数据未提供时明确说明，不编造进度。不能直接修改任务或记录；如用户要求修改，请给出建议并让用户在页面中确认。数学用标准 LaTeX 书写。\n${deviceLearningContext(data)}` },

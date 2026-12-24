@@ -256,3 +256,42 @@ def test_user_cannot_read_or_update_another_users_plan(client: TestClient) -> No
         json={"status": "completed"},
     )
     assert forbidden.status_code == 404
+
+
+def test_update_weekly_task_checks_same_day_limit_and_rejects_blank_title(client: TestClient) -> None:
+    token = create_user_with_profile(client, "week-edit", 180)
+    headers = {"Authorization": f"Bearer {token}"}
+    weekly = client.post("/api/plans/week/generate", headers=headers, json={}).json()
+    task = weekly["tasks"][0]
+    same_day = [item for item in weekly["tasks"] if item["due_date"] == task["due_date"]]
+    other_same_day = sum(item["minutes"] for item in same_day if item["id"] != task["id"])
+    allowed = max(5, 180 - other_same_day)
+    assert client.patch(f"/api/tasks/{task['id']}", headers=headers, json={"minutes": allowed}).status_code == 200
+    assert client.patch(f"/api/tasks/{task['id']}", headers=headers, json={"title": "   "}).status_code == 422
+
+
+def test_adjust_next_day_respects_carry_budget_and_ignores_weekly_skipped(client: TestClient) -> None:
+    token = create_user_with_profile(client, "carry-cap", 90)
+    headers = {"Authorization": f"Bearer {token}"}
+    client.post("/api/plans/generate", headers=headers, json={})
+    today = client.get("/api/plans/today", headers=headers).json()
+    # Shrink existing tasks to 5 minutes so we can add many skipped tasks within daily limit.
+    for task in today["tasks"]:
+        client.patch(f"/api/tasks/{task['id']}", headers=headers, json={"minutes": 5})
+    for idx in range(10):
+        client.post("/api/plans/today/tasks", headers=headers, json={"subject": "math2", "title": f"任务{idx}", "minutes": 5})
+    today = client.get("/api/plans/today", headers=headers).json()
+    for task in today["tasks"]:
+        client.post("/api/checkins", headers=headers, json={"task_id": task["id"], "completed": False, "actual_minutes": 0, "difficulty": "time_short"})
+    # Also mark a weekly task skipped so we verify it is ignored.
+    weekly = client.post("/api/plans/week/generate", headers=headers, json={}).json()
+    weekly_task = weekly["tasks"][0]
+    client.patch(f"/api/tasks/{weekly_task['id']}", headers=headers, json={"title": "周计划独有任务"})
+    client.post("/api/checkins", headers=headers, json={"task_id": weekly_task["id"], "completed": False, "actual_minutes": 0, "difficulty": "time_short"})
+
+    adjusted = client.post("/api/plans/adjust-next-day", headers=headers, json={})
+    assert adjusted.status_code == 200, adjusted.text
+    carry_tasks = [item for item in adjusted.json()["tasks"] if item["title"].startswith("顺延：")]
+    assert sum(item["minutes"] for item in carry_tasks) <= max(30, 90 * 2 // 5)
+    assert all("周计划独有任务" not in item["title"] for item in carry_tasks)
+    assert adjusted.json()["total_minutes"] <= 90

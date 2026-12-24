@@ -245,6 +245,7 @@ def adjust_next_day_plan(
             .join(Plan)
             .where(
                 Plan.user_id == user.id,
+                Plan.plan_type == "daily",
                 Plan.start_date == date.today(),
                 Plan.status == "active",
                 Task.status == "skipped",
@@ -262,9 +263,16 @@ def adjust_next_day_plan(
     rest_days = {int(day) for day in loaded_user.profile.rest_days.split(",") if day}
     if skipped_tasks and tomorrow.weekday() not in rest_days:
         carry_budget = min(available, max(30, available * 2 // 5))
-        each_budget = max(5, carry_budget // len(skipped_tasks) // 5 * 5)
-        for task in skipped_tasks:
-            minutes = min(task.minutes, 45, each_budget)
+        selected_skipped = skipped_tasks[: max(1, carry_budget // 5)]
+        each_budget = max(5, carry_budget // len(selected_skipped) // 5 * 5)
+        used_carry = 0
+        for task in selected_skipped:
+            if used_carry + 5 > carry_budget:
+                break
+            minutes = min(task.minutes, 45, each_budget, (carry_budget - used_carry) // 5 * 5)
+            if minutes < 5:
+                break
+            used_carry += minutes
             carry_drafts.append(
                 TaskDraft(
                     subject=task.subject,
@@ -402,7 +410,10 @@ def update_task(
         profile = user.profile
         if profile is None:
             raise HTTPException(status_code=409, detail="请先完成学习画像")
-        other_minutes = sum(item.minutes for item in task.plan.tasks if item.id != task.id)
+        other_minutes = sum(
+            item.minutes for item in task.plan.tasks
+            if item.id != task.id and item.due_date == task.due_date
+        )
         if other_minutes + values["minutes"] > profile.daily_minutes:
             raise HTTPException(status_code=422, detail="任务总时长不能超过每日可用时间")
 

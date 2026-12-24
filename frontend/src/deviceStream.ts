@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin, type PluginListenerHandle } from '@capacitor/core'
+import { randomId } from './randomId.ts'
 
 type StreamEvent = { id: string; type: 'data' | 'json' | 'error' | 'done'; data: string }
 type NativeStream = {
@@ -46,7 +47,7 @@ export async function streamDeviceChat(url: string, headers: Record<string, stri
     if (delta) { answer += delta; onDelta(answer) }
   }
   if (Capacitor.isNativePlatform()) {
-    const id = crypto.randomUUID()
+    const id = randomId()
     let listener: PluginListenerHandle | undefined
     let settled = false
     try {

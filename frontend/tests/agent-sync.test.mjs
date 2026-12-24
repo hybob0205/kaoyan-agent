@@ -84,3 +84,114 @@ test('concurrent edit conflict leaves browser data intact and warns the user', a
   assert.equal(JSON.parse(result.localStorage.getItem(marker)).dirty, true)
   assert.match(result.notices[0].textContent, /尚未写入电脑/)
 })
+
+test('study-hub mistake import merges onto newer remote mistake-review without losing edits', async () => {
+  const dbKey = 'shicuo-agent-1:shicuo-mistakes-v1'
+  const syncKey = 'shicuo-agent-1:shicuo-hub-sync-v1'
+  const localStorage = storage({
+    'kaoyan-agent-token-v1': 'token',
+    [dbKey]: JSON.stringify([{ id: 'new-local', hubSourceId: 'math2:q2', question: '新错题' }]),
+    [syncKey]: JSON.stringify({ 'math2:q2': true }),
+  })
+  const stores = {
+    'study-hub': null,
+    'mistake-review': {
+      version: 3,
+      data: {
+        [dbKey]: JSON.stringify([{ id: 'remote-1', hubSourceId: 'math2:q1', question: '旧错题', cause: '远端已编辑', mastery: 4 }]),
+        [syncKey]: JSON.stringify({ 'math2:q1': true }),
+      },
+    },
+  }
+  const puts = []
+  const notices = []
+  const window = { HUB_USER_NAMESPACE: '1' }
+  vm.runInNewContext(source, {
+    window, localStorage, location: { pathname: '/study-hub/math.html' }, setTimeout, clearTimeout,
+    document: { body: { append(item) { notices.push(item) } }, createElement() { return { style: {}, setAttribute() {}, remove() {} } } },
+    fetch: async (url, options = {}) => {
+      if (url === '/api/health') return response(200, { lan_mode: true })
+      const appId = url.endsWith('/mistake-review') ? 'mistake-review' : 'study-hub'
+      if ((options.method || 'GET') === 'GET') return stores[appId] ? response(200, stores[appId]) : response(404, {})
+      const payload = JSON.parse(options.body)
+      puts.push({ appId, payload })
+      stores[appId] = { version: (stores[appId]?.version ?? 0) + 1, data: payload.data }
+      return response(200, stores[appId])
+    },
+  })
+  await window.AGENT_SYNC_BOOT
+  await window.AGENT_SYNC_MISTAKES([{ id: 'new-local', hubSourceId: 'math2:q2', question: '新错题' }])
+
+  assert.equal(puts.length, 1)
+  assert.equal(puts[0].appId, 'mistake-review')
+  assert.equal(puts[0].payload.expected_version, 3)
+  const merged = JSON.parse(puts[0].payload.data[dbKey])
+  assert.equal(merged.length, 2)
+  assert.ok(merged.some((item) => item.hubSourceId === 'math2:q1' && item.cause === '远端已编辑' && item.mastery === 4))
+  assert.ok(merged.some((item) => item.hubSourceId === 'math2:q2'))
+  const marker = JSON.parse(localStorage.getItem('agent-live-sync-mistake-review-1'))
+  assert.deepEqual(marker, { version: 4, dirty: false })
+  assert.equal(notices.length, 0)
+})
+
+test('study-hub mistake sync marks dirty and warns when upload fails', async () => {
+  const dbKey = 'shicuo-agent-1:shicuo-mistakes-v1'
+  const syncKey = 'shicuo-agent-1:shicuo-hub-sync-v1'
+  const localStorage = storage({
+    'kaoyan-agent-token-v1': 'token',
+    [dbKey]: JSON.stringify([{ id: 'new-local', hubSourceId: 'math2:q2' }]),
+    [syncKey]: JSON.stringify({ 'math2:q2': true }),
+  })
+  const notices = []
+  const window = { HUB_USER_NAMESPACE: '1' }
+  vm.runInNewContext(source, {
+    window, localStorage, location: { pathname: '/study-hub/math.html' }, setTimeout, clearTimeout,
+    document: { body: { append(item) { notices.push(item) } }, createElement() { return { style: {}, setAttribute() {}, remove() {} } } },
+    fetch: async (url, options = {}) => {
+      if (url === '/api/health') return response(200, { lan_mode: true })
+      if ((options.method || 'GET') === 'GET') return response(404, {})
+      return response(409, {})
+    },
+  })
+  await window.AGENT_SYNC_BOOT
+  await window.AGENT_SYNC_MISTAKES([{ id: 'new-local', hubSourceId: 'math2:q2' }])
+  assert.equal(JSON.parse(localStorage.getItem('agent-live-sync-mistake-review-1')).dirty, true)
+  assert.match(notices[0].textContent, /拾错同步失败/)
+})
+
+test('a failed merge cannot cause the next mistake-review launch to overwrite newer remote edits', async () => {
+  const dbKey = 'shicuo-agent-1:shicuo-mistakes-v1'
+  const marker = 'agent-live-sync-mistake-review-1'
+  const item = { id: 'local', hubSourceId: 'math2:q2' }
+  const localStorage = storage({
+    'kaoyan-agent-token-v1': 'token', [dbKey]: JSON.stringify([item]),
+    [marker]: JSON.stringify({ version: 1, dirty: false }),
+  })
+  const remote = { version: 2, data: { [dbKey]: '[{"id":"remote","mastery":4}]' } }
+  const writes = []
+  async function launch(pathname) {
+    const window = { HUB_USER_NAMESPACE: '1', MISTAKE_USER_NAMESPACE: '1' }
+    vm.runInNewContext(source, {
+      window, localStorage, location: { pathname }, setTimeout, clearTimeout,
+      document: { body: { append() {} }, createElement() { return { style: {}, setAttribute() {} } } },
+      fetch: async (url, options = {}) => {
+        if (url === '/api/health') return response(200, { lan_mode: true })
+        if (url.endsWith('/study-hub')) return response(404, {})
+        if (options.method === 'GET') return response(200, remote)
+        writes.push(JSON.parse(options.body))
+        return response(503, {})
+      },
+    })
+    await window.AGENT_SYNC_BOOT
+    return window
+  }
+  const hub = await launch('/study-hub/math.html')
+  const pending = hub.AGENT_SYNC_MISTAKES([item])
+  assert.equal(JSON.parse(localStorage.getItem(marker)).dirty, true)
+  await pending
+  await launch('/mistake-review/index.html')
+  assert.equal(writes.length, 1)
+  assert.deepEqual(JSON.parse(writes[0].data[dbKey]).map(entry => entry.id), ['local', 'remote'])
+  assert.equal(localStorage.getItem(dbKey), JSON.stringify([item]))
+  assert.deepEqual(JSON.parse(localStorage.getItem(marker)), { version: 1, dirty: true })
+})

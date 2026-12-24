@@ -1,6 +1,7 @@
 const labels = { math2: '数学二', english2: '英语二', politics: '政治', cs408: '408' }
 const pages = { math2: 'math.html', english2: 'english.html', politics: 'politics.html', cs408: 'cs408.html' }
 const today = () => new Date().toLocaleDateString('sv-SE')
+const makeId = () => globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
 
 export function readableMath(value) {
   const symbols = { alpha: 'α', beta: 'β', gamma: 'γ', delta: 'δ', lambda: 'λ', pi: 'π', sigma: 'σ', theta: 'θ', mu: 'μ', omega: 'ω', cdots: '⋯', ldots: '…', times: '×', cdot: '·', leq: '≤', geq: '≥', neq: '≠', sqrt: '√', infty: '∞' }
@@ -14,9 +15,16 @@ export function readableMath(value) {
 }
 
 function text(value, limit = 4000) {
-  const element = document.createElement('div')
-  element.innerHTML = String(value || '')
-  return (element.textContent || '').replace(/\s+/g, ' ').trim().slice(0, limit)
+  const raw = String(value || '')
+  let extracted = ''
+  if (typeof DOMParser === 'function') {
+    extracted = new DOMParser().parseFromString(raw, 'text/html').body.textContent || ''
+  } else {
+    const element = document.createElement('div')
+    element.innerHTML = raw
+    extracted = element.textContent || ''
+  }
+  return extracted.replace(/\s+/g, ' ').trim().slice(0, limit)
 }
 
 function catalog(subject) {
@@ -46,7 +54,7 @@ export function syncHubMistakes(namespace, subject) {
     synced = JSON.parse(localStorage.getItem(syncKey) || '{}')
     if (!Array.isArray(items) || !synced || typeof synced !== 'object' || Array.isArray(synced)) return 0
   } catch { return 0 }
-  let added = 0
+  const addedItems = []
   for (const [id, record] of Object.entries(data.records)) {
     if (!record || typeof record !== 'object' || !(record.wrong || record.status === 'wrong')) continue
     const q = questions.get(id)
@@ -58,37 +66,63 @@ export function syncHubMistakes(namespace, subject) {
     const answer = typeof q.answer === 'string' && /^[A-D]$/.test(q.answer) && options.length
       ? options[q.answer.charCodeAt(0) - 65] || q.answer : text(q.answer, 1000)
     const link = `/study-hub/${q.link}`
-    items.unshift({ id: crypto.randomUUID(), sourceType: 'paste', sourceText: prompt, question: prompt,
+    const entry = { id: makeId(), sourceType: 'paste', sourceText: prompt, question: prompt,
       subject: labels[subject], module: text(q.chapter || q.subject || q.title, 100), knowledge: Array.isArray(q.tags) ? q.tags.join('、').slice(0, 200) : text(q.topic, 200),
       type: options.length ? '选择题' : '', difficulty: '', cause: text(record.cause || record.notes, 1000), myAnswer: text(record.answer, 1000),
       answer, explanation: text(q.explanation || q.reference, 3000), options, correctOption: /^[A-D]$/.test(q.answer || '') ? q.answer.charCodeAt(0) - 65 : null,
       tags: ['研习室导入'], createdAt: Date.now(), mastery: 1, reviews: 0, reviewHistory: [], nextReview: today(), lastReview: '', images: [], image: '',
-      hubSourceId: sourceId, hubSourceTitle: q.title, hubSourceUrl: link })
+      hubSourceId: sourceId, hubSourceTitle: q.title, hubSourceUrl: link }
+    items.unshift(entry)
+    addedItems.push(entry)
     synced[sourceId] = true
-    added++
   }
-  if (added) {
+  if (addedItems.length) {
     try {
       localStorage.setItem(dbKey, JSON.stringify(items))
       localStorage.setItem(syncKey, JSON.stringify(synced))
       window.AGENT_DATA_CHANGED?.()
+      window.AGENT_SYNC_MISTAKES?.(addedItems)
     } catch { return 0 }
   }
-  return added
+  return addedItems.length
+}
+
+export function readDeviceModelSettings() {
+  let config = null
+  let activeId = 'legacy'
+  try {
+    const profiles = JSON.parse(localStorage.getItem('kaoyan-device-model-profiles-v1') || 'null')
+    if (profiles && Array.isArray(profiles.items)) {
+      const active = profiles.items.find((item) => item && item.id === profiles.activeId) || profiles.items[0]
+      if (active?.base_url && active?.model) { config = active; activeId = active.id }
+    }
+  } catch { /* Fall back to legacy single-config storage. */ }
+  if (!config) {
+    try { config = JSON.parse(localStorage.getItem('kaoyan-device-model-v1') || 'null') } catch { config = null }
+  }
+  if (!config?.base_url || !config?.model) return null
+  const profileKey = `kaoyan-device-model-key-v1:${activeId}`
+  let key = ''
+  try {
+    key = localStorage.getItem(profileKey) || ''
+    if (!key && typeof sessionStorage !== 'undefined') {
+      key = sessionStorage.getItem(profileKey) || sessionStorage.getItem('kaoyan-device-model-key-v1') || ''
+    }
+  } catch { /* Storage access errors leave key empty. */ }
+  return { url: `${config.base_url.replace(/\/+$/, '')}/chat/completions`, model: config.model, temperature: config.temperature ?? 0.2, key: key.trim() }
 }
 
 function modelSettings(namespace) {
   if (namespace === 'device') {
-    const config = JSON.parse(localStorage.getItem('kaoyan-device-model-v1') || 'null')
-    if (!config?.base_url || !config?.model) throw new Error('请先返回 Agent 首页，在“模型设置”中添加接口')
-    return { url: `${config.base_url.replace(/\/+$/, '')}/chat/completions`, model: config.model, temperature: config.temperature,
-      key: sessionStorage.getItem('kaoyan-device-model-key-v1') || 'device-no-key' }
+    const settings = readDeviceModelSettings()
+    if (!settings) throw new Error('请先返回 Agent 首页，在“模型设置”中添加接口')
+    return settings
   }
   return { url: `${location.origin}/api/model-config/chat/completions`, model: 'agent-model', temperature: 0.2, key: localStorage.getItem('kaoyan-agent-token-v1') || '' }
 }
 
 async function streamChat(settings, messages, onText) {
-  const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${settings.key}`, Accept: 'text/event-stream, application/json' }
+  const headers = { 'Content-Type': 'application/json', Accept: 'text/event-stream, application/json', ...(settings.key ? { Authorization: `Bearer ${settings.key}` } : {}) }
   const body = { model: settings.model, temperature: settings.temperature, stream: true, messages }
   let full = ''
   const accept = (payload) => {
@@ -99,7 +133,7 @@ async function streamChat(settings, messages, onText) {
     if (typeof delta === 'string') { full += delta; onText(full) }
   }
   if (window.Capacitor?.isNativePlatform?.()) {
-    const id = crypto.randomUUID()
+    const id = makeId()
     let listener
     try {
       await new Promise(async (resolve, reject) => {

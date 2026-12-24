@@ -1,7 +1,7 @@
 """Explicit per-user backup/restore for the two browser-only study apps."""
 
 import json
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException
@@ -61,7 +61,7 @@ def _validate_keys(app_id: AppId, user_id: int, data: dict[str, str]) -> None:
     else:
         prefix = f"shicuo-agent-{user_id}:"
         fixed = {prefix + name for name in (
-            "shicuo-mistakes-v1", "shicuo-chats-v1", "shicuo-export-history-v1", "shicuo-ai-review-plan-v1",
+            "shicuo-mistakes-v1", "shicuo-chats-v1", "shicuo-export-history-v1", "shicuo-ai-review-plan-v1", "shicuo-hub-sync-v1",
         )}
         valid = all(key in fixed or (key.startswith(prefix + "shicuo-review-count:") and len(key) <= 180) for key in data)
     if not valid:
@@ -97,7 +97,7 @@ def save_snapshot(app_id: AppId, payload: SnapshotUpload, user: CurrentUser, db:
         changed = db.execute(
             update(AppSnapshot)
             .where(AppSnapshot.id == snapshot.id, AppSnapshot.version == payload.expected_version)
-            .values(version=AppSnapshot.version + 1, data_json=encoded, updated_at=datetime.now())
+            .values(version=AppSnapshot.version + 1, data_json=encoded, updated_at=datetime.now(timezone.utc).replace(tzinfo=None))
         )
         if changed.rowcount != 1:
             db.rollback()

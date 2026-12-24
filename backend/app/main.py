@@ -26,7 +26,7 @@ from app.core.database import Base, engine
 from app.core.rate_limit import RateLimiter
 
 AUTH_PATHS = {"/api/auth/login", "/api/auth/register"}
-MODEL_PATHS = {"/api/agent/chat", "/api/agent/chat/stream", "/api/model-config/chat/completions", "/api/rag/query", "/api/quizzes", "/api/documents"}
+MODEL_PATHS = {"/api/agent/chat", "/api/agent/chat/stream", "/api/model-config/chat/completions", "/api/model-config/test", "/api/rag/query", "/api/quizzes", "/api/documents"}
 limiter = RateLimiter()
 request_logger = logging.getLogger("kaoyan.http")
 request_logger.setLevel(logging.INFO)

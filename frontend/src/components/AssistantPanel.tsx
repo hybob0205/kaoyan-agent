@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useState } from 'react'
+import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { getAgentConversation, type AgentAction, type AgentAnswerMode, type AgentConversation, type AgentConversationMessage, type AgentReply, type AgentSubject } from '../api/client'
 import DeferredRichText from './DeferredRichText'
 import ConversationList from './ConversationList'
@@ -8,6 +8,7 @@ import { createAgentConversation, renameAgentConversation, deleteAgentConversati
 type AssistantPanelProps = {
   configured: boolean
   token: string
+  userId: number
   onAsk: (message: string, conversationId: number | null, onDelta: (text: string, reset?: boolean) => void, subject: AgentSubject, answerMode: AgentAnswerMode) => Promise<AgentReply>
   onLoadActions: () => Promise<AgentAction[]>
   onPreviewAction: (message: string) => Promise<AgentAction>
@@ -22,7 +23,14 @@ type ChatMessage = Pick<AgentConversationMessage, 'id' | 'role' | 'content' | 'u
 
 const toolNames: Record<string, string> = { profile_summary: '学习画像', today_plan: '今日计划', weekly_review: '周复盘', school_candidates: '候选院校', study_hub_catalog: '四科研习室题库', study_hub_progress: '本机研习记录与错题', mistake_review: '本机拾错记录', user_documents: '个人资料库' }
 
-export default function AssistantPanel({ configured, token, onAsk, onLoadActions, onPreviewAction, onConfirmAction, onCancelAction, onLoadConversations, onOpenSettings }: AssistantPanelProps) {
+const actionCommandPattern = /^(?:把)?(?:今天|今日)?第[1-9]\d*项(?:任务)?(?:标记为|打卡为|已)?完成[。！!]?$|^完成(?:今天|今日)?第[1-9]\d*项(?:任务)?[。！!]?$|^新增(?:今日|今天)(?:数学二|英语二|政治)任务[：:].+[，,]\s*[1-9]\d{0,3}分钟[。！!]?$|^(?:将|把)?(?:今天|今日)?第[1-9]\d*项任务(?:时长)?改为[1-9]\d{0,3}分钟[。！!]?$/
+
+function parseUtcTimestamp(value: string): number {
+  const normalized = /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : `${value}Z`
+  return new Date(normalized).getTime()
+}
+
+export default function AssistantPanel({ configured, token, userId, onAsk, onLoadActions, onPreviewAction, onConfirmAction, onCancelAction, onLoadConversations, onOpenSettings }: AssistantPanelProps) {
   const [conversations, setConversations] = useState<AgentConversation[]>([])
   const [conversationId, setConversationId] = useState<number | null>(null)
   const [messages, setMessages] = useState<ChatMessage[]>([])
@@ -34,7 +42,8 @@ export default function AssistantPanel({ configured, token, onAsk, onLoadActions
   const [error, setError] = useState('')
   const [pendingAction, setPendingAction] = useState<AgentAction | null>(null)
   const [actionNotice, setActionNotice] = useState('')
-  const storageKey = `kaoyan-agent-conversation-v1:${token}`
+  const selectionRequest = useRef(0)
+  const storageKey = `kaoyan-agent-conversation-v1:user-${userId}`
 
   useEffect(() => {
     let active = true
@@ -51,7 +60,7 @@ export default function AssistantPanel({ configured, token, onAsk, onLoadActions
   useEffect(() => {
     let active = true
     void onLoadActions().then((items) => {
-      if (active) setPendingAction(items.find((item) => item.status === 'pending' && new Date(`${item.expires_at}Z`).getTime() > Date.now()) ?? null)
+      if (active) setPendingAction(items.find((item) => item.status === 'pending' && parseUtcTimestamp(item.expires_at) > Date.now()) ?? null)
     }).catch(() => undefined)
     return () => { active = false }
   }, [token])
@@ -68,19 +77,23 @@ export default function AssistantPanel({ configured, token, onAsk, onLoadActions
   async function selectConversation(id: number, list = conversations) {
     const item = list.find((entry) => entry.id === id)
     if (!item) return
+    const requestId = ++selectionRequest.current
     setConversationId(id)
     localStorage.setItem(storageKey, String(id))
     setError('')
     try {
       const response = await getAgentConversation(token, id)
+      if (requestId !== selectionRequest.current) return
       setConversationSummary(response.summary)
       setMessages(response.messages.map((message) => ({ ...message, used_tools: message.used_tools ?? [] })))
     } catch (caught) {
+      if (requestId !== selectionRequest.current) return
       setError(caught instanceof Error ? caught.message : '会话加载失败')
     }
   }
 
   function newConversation() {
+    selectionRequest.current++
     setConversationId(null)
     setMessages([])
     setConversationSummary('')
@@ -91,8 +104,7 @@ export default function AssistantPanel({ configured, token, onAsk, onLoadActions
   async function send(message: string) {
     const content = message.trim()
     if (!content || busy || pendingAction) return
-    if (!configured) { onOpenSettings(); return }
-    if (/^(?:把)?(?:今天|今日)?第[1-9]\d*项(?:任务)?(?:标记为|打卡为|已)?完成[。！!]?$|^完成(?:今天|今日)?第[1-9]\d*项(?:任务)?[。！!]?$|^新增(?:今日|今天)(?:数学二|英语二|政治)任务[：:].+[，,]\s*[1-9]\d{0,3}分钟[。！!]?$|^(?:将|把)?(?:今天|今日)?第[1-9]\d*项任务(?:时长)?改为[1-9]\d{0,3}分钟[。！!]?$/.test(content)) {
+    if (actionCommandPattern.test(content)) {
       setBusy(true)
       setError('')
       setActionNotice('')
@@ -104,6 +116,7 @@ export default function AssistantPanel({ configured, token, onAsk, onLoadActions
       } finally { setBusy(false) }
       return
     }
+    if (!configured) { onOpenSettings(); return }
     const temporaryId = Date.now()
     const replyId = temporaryId + 1
     setMessages((current) => [...current, { id: temporaryId, role: 'user', content, used_tools: [], created_at: new Date().toISOString() }, { id: replyId, role: 'assistant', content: '', used_tools: [] }])

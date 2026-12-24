@@ -1,5 +1,5 @@
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from uuid import uuid4
 
 import httpx
@@ -37,15 +37,27 @@ def _profile_store(db: DatabaseSession, user_id: int):
     }]}
 
 
+def _mask_secret(ciphertext: str | None) -> tuple[bool, str]:
+    if not ciphertext:
+        return False, ""
+    try:
+        secret = decrypt_secret(ciphertext)
+    except ValueError:
+        return True, "（需重新保存）"
+    if not secret:
+        return False, ""
+    return True, f"••••{secret[-4:]}" if len(secret) >= 4 else "••••"
+
+
 def _profiles_response(version: int, state: dict) -> ModelProfilesResponse:
     items = []
     for item in state["items"]:
-        secret = decrypt_secret(item.get("secret_ciphertext"))
+        has_api_key, masked = _mask_secret(item.get("secret_ciphertext"))
         items.append(ModelProfileResponse(
             id=item["id"], name=item["name"], provider=item["provider"],
             base_url=item["base_url"], model=item["model"], embedding_model=item["embedding_model"],
-            temperature=item["temperature"], has_api_key=bool(secret),
-            api_key_masked=f"••••{secret[-4:]}" if secret else "",
+            temperature=item["temperature"], has_api_key=has_api_key,
+            api_key_masked=masked,
         ))
     return ModelProfilesResponse(version=version, active_id=state["active_id"], items=items)
 
@@ -61,7 +73,7 @@ def _save_profiles(db: DatabaseSession, user_id: int, snapshot: AppSnapshot | No
     else:
         changed = db.execute(update(AppSnapshot).where(AppSnapshot.id == snapshot.id,
             AppSnapshot.version == expected_version).values(version=expected_version + 1,
-            data_json=encoded, updated_at=datetime.now()))
+            data_json=encoded, updated_at=datetime.now(timezone.utc).replace(tzinfo=None)))
         if changed.rowcount != 1:
             db.rollback()
             raise HTTPException(status_code=409, detail="模型配置已在另一页面更新，请刷新后重试")
@@ -145,11 +157,7 @@ async def compatible_chat_completion(payload: dict, user: CurrentUser, db: Datab
 
 
 def serialize_config(config: ModelConfig) -> ModelConfigResponse:
-    has_api_key = bool(config.secret_ciphertext)
-    masked = ""
-    if has_api_key:
-        secret = decrypt_secret(config.secret_ciphertext)
-        masked = f"••••{secret[-4:]}" if len(secret) >= 4 else "••••"
+    has_api_key, masked = _mask_secret(config.secret_ciphertext)
     return ModelConfigResponse(
         provider=config.provider,
         base_url=config.base_url,

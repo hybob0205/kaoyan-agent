@@ -1,12 +1,13 @@
 import { useState, type FormEvent } from 'react'
 import type { LocalSchool } from '../deviceAgent'
+import { randomId } from '../randomId'
 
 const empty = (): LocalSchool => ({ id: '', school: '', major: '', year: '', score: '', source: '', notes: '' })
 export default function DeviceSchools({ schools, onSave, onTarget, onAsk }: { schools: LocalSchool[]; onSave: (schools: LocalSchool[]) => boolean; onTarget: (school: LocalSchool) => void; onAsk: () => void }) {
   const [draft, setDraft] = useState<LocalSchool>(empty)
   function submit(event: FormEvent) {
     event.preventDefault()
-    const item = { ...draft, id: draft.id || crypto.randomUUID(), school: draft.school.trim(), major: draft.major.trim() }
+    const item = { ...draft, id: draft.id || randomId(), school: draft.school.trim(), major: draft.major.trim() }
     if (!item.school || !item.major) return
     if (onSave(draft.id ? schools.map(value => value.id === draft.id ? item : value) : [...schools, item])) setDraft(empty())
   }

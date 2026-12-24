@@ -18,12 +18,13 @@ type Props = {
   onSaveAccount: (input: Pick<User, 'username' | 'email'>) => Promise<void>
   onEditProfile: () => void
   onOpenSettings: () => void
+  onScheduleImported?: () => void
   onBack: () => void
 }
 
 const subjectNames: Record<string, string> = { math2: '数学二', english2: '英语二', politics: '政治' }
 
-export default function PersonalCenter({ user, profile, plan, streakDays, dailyReview, weeklyReview, token, busy, error, notice, onSaveAccount, onEditProfile, onOpenSettings, onBack }: Props) {
+export default function PersonalCenter({ user, profile, plan, streakDays, dailyReview, weeklyReview, token, busy, error, notice, onSaveAccount, onEditProfile, onOpenSettings, onScheduleImported, onBack }: Props) {
   const [username, setUsername] = useState(user.username)
   const [email, setEmail] = useState(user.email)
   const [quizAnalysis, setQuizAnalysis] = useState<QuizAnalysis | null>(null)
@@ -74,7 +75,7 @@ export default function PersonalCenter({ user, profile, plan, streakDays, dailyR
         <dl className="account-details"><div><dt>目标院校</dt><dd>{profile.school}</dd></div><div><dt>目标专业</dt><dd>{profile.major}</dd></div><div><dt>考试日期</dt><dd>{profile.exam_date} · 还有 {daysLeft} 天</dd></div><div><dt>每日可用时间</dt><dd>{profile.daily_minutes} 分钟</dd></div></dl>
         <div className="account-subjects">{profile.subjects.map((item) => <span key={item.subject}>{subjectNames[item.subject]}：{item.score}/5{item.weaknesses ? ` · 薄弱点 ${item.weaknesses}` : ''}</span>)}</div>
       </section>
-      <DataSyncPanel token={token} userId={user.id} />
+      <DataSyncPanel token={token} userId={user.id} onScheduleImported={onScheduleImported} />
       <div className="account-footer"><button className="text-button" type="button" onClick={onOpenSettings}>管理模型与资料读取方式</button></div>
     </div>
   </main>

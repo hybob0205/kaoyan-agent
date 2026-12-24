@@ -58,6 +58,50 @@ export function readPortableBackup(namespace: string): PortableBackup {
     ...(agent === null ? {} : { agent }), ...(model_profiles === null ? {} : { model_profiles }), ...(schedule === null ? {} : { schedule }), ...(Object.keys(hub_ai).length ? { hub_ai } : {}) }
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function parseJsonValue(raw: string, label: string): unknown {
+  try { return JSON.parse(raw) }
+  catch { throw new Error(`备份中的${label}数据已损坏，无法导入`) }
+}
+
+function validateStudyHubEntry(subject: string, raw: string) {
+  const parsed = parseJsonValue(raw, `研习室（${subject}）`)
+  if (!isPlainObject(parsed)) throw new Error(`备份中的研习室（${subject}）数据格式不正确`)
+  if (parsed.records !== undefined && !isPlainObject(parsed.records)) throw new Error(`备份中的研习室（${subject}）作答记录格式不正确`)
+  if (parsed.customMistakes !== undefined && !Array.isArray(parsed.customMistakes)) throw new Error(`备份中的研习室（${subject}）自定义错题格式不正确`)
+}
+
+function validateMistakeEntry(key: string, raw: string) {
+  if (key.startsWith('shicuo-review-count:')) {
+    if (!/^[1-9]\d{0,4}$/.test(raw)) throw new Error('备份中的复习题数设置格式不正确')
+    return
+  }
+  const parsed = parseJsonValue(raw, `拾错（${key}）`)
+  if (key === 'shicuo-mistakes-v1' || key === 'shicuo-chats-v1' || key === 'shicuo-export-history-v1') {
+    if (!Array.isArray(parsed)) throw new Error(`备份中的拾错（${key}）数据格式不正确`)
+    return
+  }
+  if (!isPlainObject(parsed)) throw new Error(`备份中的拾错（${key}）数据格式不正确`)
+}
+
+function validateHubAiEntry(subject: string, raw: string) {
+  const parsed = parseJsonValue(raw, `研习室 AI 对话（${subject}）`)
+  if (!Array.isArray(parsed) || parsed.some((item) => !isPlainObject(item) || !['user', 'assistant'].includes(String(item.role)) || typeof item.content !== 'string')) {
+    throw new Error(`备份中的研习室 AI 对话（${subject}）格式不正确`)
+  }
+}
+
+function validateAgentData(raw: string) {
+  const parsed = parseJsonValue(raw, '学习 Agent')
+  if (!isPlainObject(parsed)) throw new Error('备份中的学习 Agent 数据格式不正确')
+  for (const field of ['tasks', 'history', 'messages', 'conversations', 'schools'] as const) {
+    if (parsed[field] !== undefined && !Array.isArray(parsed[field])) throw new Error(`备份中的学习 Agent ${field} 字段格式不正确`)
+  }
+}
+
 export function parsePortableBackup(text: string): PortableBackup {
   const value: unknown = JSON.parse(text)
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('备份文件格式不正确')
@@ -74,17 +118,26 @@ export function parsePortableBackup(text: string): PortableBackup {
     || (backup.model_profiles !== undefined && (typeof backup.model_profiles !== 'string' || backup.model_profiles.length > 100_000))) {
     throw new Error('备份文件格式不正确，或包含未知记录')
   }
+  for (const [subject, raw] of Object.entries(backup.study_hub)) validateStudyHubEntry(subject, raw)
+  for (const [key, raw] of Object.entries(backup.mistake_review)) validateMistakeEntry(key, raw)
+  if (backup.hub_ai !== undefined) {
+    for (const [subject, raw] of Object.entries(backup.hub_ai)) validateHubAiEntry(subject, raw)
+  }
+  if (backup.agent !== undefined) validateAgentData(backup.agent)
   if (backup.model_profiles !== undefined) {
     try {
       const models = JSON.parse(backup.model_profiles) as { activeId?: unknown; items?: unknown }
+      const seenIds = new Set<string>()
       if (!models || !Array.isArray(models.items) || typeof models.activeId !== 'string'
         || models.items.length > 20 || (models.activeId && !models.items.some((item) => item?.id === models.activeId))
         || models.items.some((item) => {
           if (!item || typeof item.id !== 'string' || !item.id || item.id.length > 80
+            || seenIds.has(item.id)
             || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 60
             || typeof item.base_url !== 'string' || typeof item.model !== 'string' || !item.model.trim()
             || typeof item.temperature !== 'number' || !Number.isFinite(item.temperature)
             || item.temperature < 0 || item.temperature > 2) return true
+          seenIds.add(item.id)
           try { const url = new URL(item.base_url); return !['http:', 'https:'].includes(url.protocol) || Boolean(url.username || url.password) }
           catch { return true }
         })) throw new Error('invalid')
@@ -100,10 +153,31 @@ export function parsePortableBackup(text: string): PortableBackup {
 }
 
 export function restorePortableBackup(namespace: string, backup: PortableBackup) {
-  const previous = readPortableBackup(namespace)
+  const prefix = mistakePrefix(namespace)
+  const snapshot = new Map<string, string | null>()
+  const remember = (key: string) => {
+    if (!snapshot.has(key)) snapshot.set(key, localStorage.getItem(key))
+  }
+  if (namespace === 'device') {
+    if (backup.agent !== undefined) remember(agentKey)
+    if (backup.schedule !== undefined) remember(scheduleKey)
+    if (backup.model_profiles !== undefined) {
+      remember(modelProfilesKey)
+      remember(modelConfigKey)
+    }
+  }
+  for (const subject of subjects) remember(studyKey(namespace, subject))
+  if (backup.hub_ai !== undefined) {
+    for (const subject of subjects) remember(`hub-ai-agent-${namespace}-${subject}-v1`)
+  }
+  const existingKeys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
+  for (const key of existingKeys) {
+    if (key?.startsWith(prefix) && validMistakeKey(key.slice(prefix.length))) remember(key)
+  }
+  for (const key of Object.keys(backup.mistake_review)) remember(prefix + key)
+
   function write(data: PortableBackup) {
     if (namespace === 'device') {
-      localStorage.removeItem(agentKey)
       if (data.agent !== undefined) localStorage.setItem(agentKey, data.agent)
       if (data.schedule !== undefined) localStorage.setItem(scheduleKey, data.schedule)
       if (data.model_profiles !== undefined) {
@@ -116,16 +190,23 @@ export function restorePortableBackup(namespace: string, backup: PortableBackup)
     }
     for (const subject of subjects) localStorage.removeItem(studyKey(namespace, subject))
     if (data.hub_ai !== undefined) for (const subject of subjects) localStorage.removeItem(`hub-ai-agent-${namespace}-${subject}-v1`)
-    const prefix = mistakePrefix(namespace)
     const keys = Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i))
     for (const key of keys) if (key?.startsWith(prefix) && validMistakeKey(key.slice(prefix.length))) localStorage.removeItem(key)
     for (const [subject, value] of Object.entries(data.study_hub)) localStorage.setItem(studyKey(namespace, subject), value)
     for (const [subject, value] of Object.entries(data.hub_ai || {})) localStorage.setItem(`hub-ai-agent-${namespace}-${subject}-v1`, value)
     for (const [key, value] of Object.entries(data.mistake_review)) localStorage.setItem(prefix + key, value)
   }
+  function rollback() {
+    // Free the partial import first: the old records fit together, but may
+    // exceed the quota while a different subject's new data is still present.
+    for (const key of snapshot.keys()) localStorage.removeItem(key)
+    for (const [key, previousValue] of snapshot) {
+      if (previousValue !== null) localStorage.setItem(key, previousValue)
+    }
+  }
   try { write(backup) }
   catch {
-    try { write(previous) }
+    try { rollback() }
     catch { throw new Error('设备存储空间不足，回滚也未完成；请保留原备份文件') }
     throw new Error('设备存储空间不足，原记录已恢复')
   }

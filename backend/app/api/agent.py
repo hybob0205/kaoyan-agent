@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import StreamingResponse
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -119,34 +119,57 @@ def confirm_action(action_id: int, user: CurrentUser, db: DatabaseSession) -> Ta
         raise HTTPException(status_code=409, detail="该操作已处理，不能重复确认")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     if now > action.expires_at:
-        action.status = "expired"
+        db.execute(
+            update(AgentAction)
+            .where(AgentAction.id == action.id, AgentAction.status == "pending")
+            .values(status="expired")
+        )
         db.commit()
         raise HTTPException(status_code=409, detail="操作预览已过期，请重新提出")
+    claimed = db.execute(
+        update(AgentAction)
+        .where(AgentAction.id == action.id, AgentAction.user_id == user.id, AgentAction.status == "pending")
+        .values(status="applied", confirmed_at=now)
+    )
+    if claimed.rowcount != 1:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="该操作已处理，不能重复确认")
     plan = load_plan_for_date(db, user.id, date.today())
     if plan is None or plan.id != action.plan_id:
+        db.rollback()
         raise HTTPException(status_code=409, detail="今日计划已变化，请重新预览")
     task = next((item for item in plan.tasks if item.id == action.task_id), None)
     if action.action == "create_task":
         profile = db.get(User, user.id).profile
         if profile is None or action.subject not in SUBJECT_KEYS.values() or sum(item.minutes for item in plan.tasks) + action.task_minutes > profile.daily_minutes:
+            db.rollback()
             raise HTTPException(status_code=409, detail="今日计划时长已变化，请重新预览")
-        task = Task(plan_id=plan.id, subject=action.subject, title=action.task_title, minutes=action.task_minutes, due_date=date.today(), priority=2, sort_order=len(plan.tasks))
+        task = Task(
+            plan_id=plan.id,
+            subject=action.subject,
+            title=action.task_title,
+            minutes=action.task_minutes,
+            due_date=date.today(),
+            priority=2,
+            sort_order=max((item.sort_order for item in plan.tasks), default=-1) + 1,
+        )
         db.add(task)
     else:
         if task is None or task.status != "pending" or task.checkin is not None or task.title != action.task_title or task.subject != action.subject:
+            db.rollback()
             raise HTTPException(status_code=409, detail="任务已变化，请重新预览后确认")
         if action.action == "resize_task":
             profile = db.get(User, user.id).profile
             if task.minutes != action.original_minutes or profile is None or sum(item.minutes for item in plan.tasks) - task.minutes + action.task_minutes > profile.daily_minutes:
+                db.rollback()
                 raise HTTPException(status_code=409, detail="任务时长已变化，请重新预览")
             task.minutes = action.task_minutes
         elif action.action == "complete_task" and task.minutes == action.task_minutes:
             db.add(Checkin(user_id=user.id, task_id=task.id, completed=1, actual_minutes=task.minutes, note="Agent 操作经用户确认"))
             task.status = "completed"
         else:
+            db.rollback()
             raise HTTPException(status_code=409, detail="任务已变化，请重新预览后确认")
-    action.status = "applied"
-    action.confirmed_at = now
     try:
         db.commit()
     except IntegrityError as error:
@@ -161,9 +184,14 @@ def cancel_action(action_id: int, user: CurrentUser, db: DatabaseSession) -> Age
     action = db.scalar(select(AgentAction).where(AgentAction.id == action_id, AgentAction.user_id == user.id))
     if action is None:
         raise HTTPException(status_code=404, detail="操作预览不存在")
-    if action.status != "pending":
+    claimed = db.execute(
+        update(AgentAction)
+        .where(AgentAction.id == action_id, AgentAction.user_id == user.id, AgentAction.status == "pending")
+        .values(status="cancelled")
+    )
+    if claimed.rowcount != 1:
+        db.rollback()
         raise HTTPException(status_code=409, detail="该操作已处理")
-    action.status = "cancelled"
     db.commit()
     db.refresh(action)
     return action

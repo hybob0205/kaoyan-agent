@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import secrets
@@ -49,16 +50,38 @@ def prepare_lan_secrets() -> dict[str, str]:
     old_cipher = _cipher(settings.model_config_secret or settings.jwt_secret)
     with sqlite3.connect(database) as connection:
         rows = connection.execute("SELECT id, secret_ciphertext FROM model_configs WHERE secret_ciphertext IS NOT NULL").fetchall()
+        has_snapshots = connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='app_snapshots'"
+        ).fetchone() is not None
+        profile_rows = connection.execute(
+            "SELECT id, data_json FROM app_snapshots WHERE app_id='model-profiles'"
+        ).fetchall() if has_snapshots else []
+        profile_ciphertexts = [
+            item["secret_ciphertext"]
+            for _, data_json in profile_rows
+            for item in json.loads(data_json).get("items", [])
+            if item.get("secret_ciphertext")
+        ]
+        all_ciphertexts = [value for _, value in rows] + profile_ciphertexts
         if pending.exists():
             values = _read_secrets(pending)
             new_cipher = _cipher(values["MODEL_CONFIG_SECRET"])
-            if all(_decrypts(new_cipher, value) for _, value in rows):
+            if all(_decrypts(new_cipher, value) for value in all_ciphertexts):
                 os.replace(pending, final)
                 return values
-            if not all(_decrypts(old_cipher, value) for _, value in rows):
+            if not all(_decrypts(old_cipher, value) for value in all_ciphertexts):
                 raise RuntimeError("模型密钥状态不一致；请保留数据库和待完成密钥文件并检查备份")
             pending.unlink()
         plaintext = [(item_id, old_cipher.decrypt(value.encode("ascii"))) for item_id, value in rows]
+        decoded_profiles = []
+        for snap_id, data_json in profile_rows:
+            state = json.loads(data_json)
+            entries = []
+            for item in state.get("items", []):
+                ciphertext = item.get("secret_ciphertext")
+                secret = old_cipher.decrypt(ciphertext.encode("ascii")) if ciphertext else None
+                entries.append((item, secret))
+            decoded_profiles.append((snap_id, state, entries))
         backup_fd, backup_name = tempfile.mkstemp(
             prefix=f"kaoyan-before-lan-{datetime.now().strftime('%Y%m%d-%H%M%S')}-",
             suffix=".db", dir=run_dir,
@@ -80,6 +103,14 @@ def prepare_lan_secrets() -> dict[str, str]:
             connection.execute("BEGIN IMMEDIATE")
             for item_id, secret in plaintext:
                 connection.execute("UPDATE model_configs SET secret_ciphertext=? WHERE id=?", (new_cipher.encrypt(secret).decode("ascii"), item_id))
+            for snap_id, state, entries in decoded_profiles:
+                for item, secret in entries:
+                    if secret is not None:
+                        item["secret_ciphertext"] = new_cipher.encrypt(secret).decode("ascii")
+                connection.execute(
+                    "UPDATE app_snapshots SET data_json=? WHERE id=?",
+                    (json.dumps(state, ensure_ascii=False, separators=(",", ":")), snap_id),
+                )
             connection.commit()
             os.replace(pending, final)
         except Exception:

@@ -10,7 +10,7 @@ const apps: { id: AppDataId; name: string }[] = [
 function allowedKey(appId: AppDataId, userId: number, key: string): boolean {
   if (appId === 'study-hub') return ['math2', 'english2', 'politics', 'cs408'].some((subject) => key === `${subject}-study-v1-agent-${userId}`)
   const prefix = `shicuo-agent-${userId}:`
-  return ['shicuo-mistakes-v1', 'shicuo-chats-v1', 'shicuo-export-history-v1', 'shicuo-ai-review-plan-v1'].some((name) => key === prefix + name)
+  return ['shicuo-mistakes-v1', 'shicuo-chats-v1', 'shicuo-export-history-v1', 'shicuo-ai-review-plan-v1', 'shicuo-hub-sync-v1'].some((name) => key === prefix + name)
     || (key.startsWith(prefix + 'shicuo-review-count:') && key.length <= 180)
 }
 
@@ -45,7 +45,7 @@ function restoreLocal(appId: AppDataId, userId: number, next: Record<string, str
   }
 }
 
-export default function DataSyncPanel({ token, userId }: { token: string; userId: number }) {
+export default function DataSyncPanel({ token, userId, onScheduleImported }: { token: string; userId: number; onScheduleImported?: () => void }) {
   const [remote, setRemote] = useState<Partial<Record<AppDataId, AppSnapshot | null>>>({})
   const [pending, setPending] = useState<{ appId: AppDataId; action: 'upload' | 'restore' | 'import'; data?: Record<string, string> } | null>(null)
   const fileInputs = useRef<Partial<Record<AppDataId, HTMLInputElement | null>>>({})
@@ -139,6 +139,7 @@ export default function DataSyncPanel({ token, userId }: { token: string; userId
 
   async function importPortable(file: File | undefined) {
     if (!file) return
+    setBusy(true)
     try {
       if (file.size > 50_000_000) throw new Error('备份超过 50 MB，请先精简图片')
       const backup = parsePortableBackup(await file.text())
@@ -155,10 +156,12 @@ export default function DataSyncPanel({ token, userId }: { token: string; userId
             throw error
           })
           await saveAppSnapshot(token, 'agent-schedule', existing?.version ?? 0, { events: backup.schedule })
+          onScheduleImported?.()
         } catch { scheduleWarning = '；日程未能导入，请保留备份文件，稍后重试' }
       }
       setMessage(`研习室与拾错已导入此浏览器，请分别打开并等待同步${scheduleWarning}。如提示冲突，请保留备份文件。`)
     } catch (error) { setMessage(error instanceof Error ? error.message : '导入失败') }
+    finally { setBusy(false) }
   }
 
   return <section className="account-section">
@@ -166,7 +169,7 @@ export default function DataSyncPanel({ token, userId }: { token: string; userId
     <div className="app-sync-list">{apps.map((app) => <div className="app-sync-row" key={app.id}>
       <div><strong>{app.name}</strong><small>{remote[app.id] === undefined ? '正在读取备份状态…' : remote[app.id] ? `账号备份：${new Date(remote[app.id]!.updated_at).toLocaleString('zh-CN')}` : '当前账号还没有备份'}</small></div>
       <div className="app-sync-actions"><button type="button" className="secondary-button" disabled={busy || !Object.keys(localData(app.id, userId)).length} onClick={() => exportLocal(app.id)}>导出本机文件</button><button type="button" className="secondary-button" disabled={busy} onClick={() => fileInputs.current[app.id]?.click()}>导入备份文件</button><input type="file" accept=".json,application/json" hidden ref={(element) => { fileInputs.current[app.id] = element }} onChange={(event) => { void selectBackup(app.id, event.target.files?.[0]); event.target.value = '' }} /><button type="button" className="secondary-button" disabled={busy || remote[app.id] === undefined} onClick={() => void run(app.id, 'upload')}>备份到账号</button><button type="button" className="secondary-button" disabled={busy || !remote[app.id]} onClick={() => void run(app.id, 'restore')}>恢复到本机</button></div>
-      {pending?.appId === app.id ? <div className="app-sync-confirm" role="status"><span>{pending.action === 'upload' ? '上传会替换当前账号保存的该应用备份。' : '恢复会覆盖本机该应用现有记录；建议先导出本机文件。'}</span><button type="button" className="primary-button compact" disabled={busy} onClick={() => void run(app.id, pending.action)}>确认{pending.action === 'upload' ? '上传' : pending.action === 'import' ? '导入' : '恢复'}</button><button type="button" className="text-button" onClick={() => setPending(null)}>取消</button></div> : null}
+      {pending?.appId === app.id ? <div className="app-sync-confirm" role="status"><span>{pending.action === 'upload' ? '上传会替换当前账号保存的该应用备份。' : pending.action === 'import' ? '导入会覆盖本机该应用现有记录；建议先导出本机文件。' : '恢复会覆盖本机该应用现有记录；建议先导出本机文件。'}</span><button type="button" className="primary-button compact" disabled={busy} onClick={() => void run(app.id, pending.action)}>确认{pending.action === 'upload' ? '上传' : pending.action === 'import' ? '导入' : '恢复'}</button><button type="button" className="text-button" onClick={() => setPending(null)}>取消</button></div> : null}
     </div>)}</div>
     <div className="portable-actions"><strong>跨模式备份</strong><p>电脑局域网模式与本设备模式可用同一份备份文件迁移研习室、拾错与日程。导出前请分别打开研习室和拾错一次，确保此浏览器已有最新数据。</p><button type="button" className="secondary-button" disabled={busy} onClick={() => void exportPortable()}>导出合并备份</button><button type="button" className="secondary-button" disabled={busy || remote['study-hub'] === undefined || remote['mistake-review'] === undefined} onClick={() => portableInput.current?.click()}>导入合并备份</button><input ref={portableInput} type="file" accept=".json,application/json" hidden onChange={(event) => { void importPortable(event.target.files?.[0]); event.target.value = '' }} /></div>
     {message ? <p role="status" className="account-review-line">{message}</p> : null}

@@ -214,6 +214,7 @@ export default function App() {
   const [scheduleVersion, setScheduleVersion] = useState<number | null>(null)
   const [scheduleOpen, setScheduleOpen] = useState(false)
   const [scheduleError, setScheduleError] = useState('')
+  const [scheduleRefresh, setScheduleRefresh] = useState(0)
   const [currentDate, setCurrentDate] = useState(localDate)
   const [plan, setPlan] = useState<DailyPlan | null>(null)
   const [streakDays, setStreakDays] = useState(0)
@@ -244,7 +245,10 @@ export default function App() {
 
   useEffect(() => {
     const timer = window.setInterval(() => setCurrentDate(localDate()), 60_000)
-    return () => window.clearInterval(timer)
+    return () => {
+      window.clearInterval(timer)
+      if (scrollTimer.current !== null) window.clearInterval(scrollTimer.current)
+    }
   }, [])
 
   useEffect(() => {
@@ -265,7 +269,7 @@ export default function App() {
       else setScheduleError(error instanceof Error ? error.message : '日程读取失败')
     })
     return () => { active = false }
-  }, [runMode, user?.id, token])
+  }, [runMode, user?.id, token, scheduleRefresh])
 
   async function saveAccountSchedule(items: ScheduleEvent[]) {
     if (scheduleVersion === null) throw new Error('日程尚未读取完成，请稍后重试')
@@ -481,6 +485,16 @@ export default function App() {
     setModelError('')
     setDocuments([])
     setDocumentError('')
+    setPlanError('')
+    setWeekError('')
+    setStageError('')
+    setReviewError('')
+    setNotice('')
+    setLayoutMessage('')
+    setScheduleEvents([])
+    setScheduleVersion(null)
+    setScheduleError('')
+    setWorkspaceView('overview')
     setEditingLayout(false)
     setScreen('auth')
   }
@@ -1032,6 +1046,7 @@ export default function App() {
       onSaveAccount={handleSaveAccount}
       onEditProfile={() => openProfile(true)}
       onOpenSettings={() => openSettings('account')}
+      onScheduleImported={() => setScheduleRefresh((value) => value + 1)}
       onBack={() => setScreen('dashboard')}
     />
   }
@@ -1064,14 +1079,14 @@ export default function App() {
       onUpload={handleUploadDocument} onDelete={handleDeleteDocument} onAsk={handleKnowledgeQuestion}
       onOpenSettings={() => openSettings()}
     />,
-    assistant: <AssistantPanel
-      configured={modelConfig !== null} token={token} onAsk={handleAgentMessageInConversation}
+    assistant: user ? <AssistantPanel
+      configured={modelConfig !== null} token={token} userId={user.id} onAsk={handleAgentMessageInConversation}
       onLoadActions={() => getAgentActions(token)} onPreviewAction={(message) => previewAgentAction(token, message)}
       onConfirmAction={async (id) => { applySavedTask(await confirmAgentAction(token, id)); refreshStreak() }}
       onCancelAction={(id) => cancelAgentAction(token, id)}
       onLoadConversations={() => getAgentConversations(token)} onDeleteConversation={(id) => deleteAgentConversation(token, id)}
       onOpenSettings={() => openSettings()}
-    />,
+    /> : null,
   }
   return <main className="dashboard-shell web-workspace">
     <header className="topbar"><div className="brand-mark">研</div><div><strong>有研在先</strong><span>{user?.username} 的学习空间</span></div><nav className="topbar-actions" aria-label="学习空间导航"><ThemeButton /><a className="hub-link" href="/study-hub/index.html">四科研习室</a><a className="hub-link" href="/mistake-review/index.html">拾错复习</a><button className="account-button" onClick={() => { setAccountError(''); setAccountNotice(''); setScreen('account') }}>个人中心</button><details className="topbar-more"><summary>更多</summary><div><button type="button" onClick={() => openSettings()}>模型设置</button><button type="button" onClick={() => chooseRunMode('choose')}>切换模式</button><button type="button" onClick={logout}>退出账号</button></div></details></nav></header>

@@ -49,3 +49,17 @@ test('device model migrates a legacy session key into local storage', () => {
   assert.equal(readDeviceModelKey(), 'legacy-key')
   assert.equal(localStorage.getItem('kaoyan-device-model-key-v1:one'), 'legacy-key')
 })
+
+test('device model falls back gracefully when crypto.randomUUID is unavailable over HTTP', () => {
+  const original = globalThis.crypto.randomUUID
+  Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true })
+  try {
+    globalThis.localStorage = storage()
+    globalThis.sessionStorage = storage()
+    const profiles = saveDeviceModelProfile({ id: '', name: '局域网模型', base_url: 'http://192.168.1.10:11434/v1', model: 'gemma3:4b', temperature: 0.2 }, '')
+    assert.ok(profiles.activeId.length >= 8)
+    assert.equal(readDeviceModelKey(), '')
+  } finally {
+    Object.defineProperty(globalThis.crypto, 'randomUUID', { value: original, configurable: true })
+  }
+})

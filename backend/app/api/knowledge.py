@@ -207,7 +207,17 @@ async def query_knowledge(
                 matches = []
                 text_documents = documents
             text_matches = await asyncio.to_thread(retrieve_text, user.id, [(item.id, item.filename, item.stored_name) for item in text_documents], payload.question.strip(), payload.top_k) if text_documents else []
-            matches = (matches + text_matches)[:payload.top_k]
+            deduped = []
+            seen = set()
+            for item in matches + text_matches:
+                key = (int(item["metadata"]["document_id"]), int(item["metadata"].get("page") or 0), item["text"][:120])
+                if key in seen:
+                    continue
+                seen.add(key)
+                deduped.append(item)
+                if len(deduped) >= payload.top_k:
+                    break
+            matches = deduped
         except EmbeddingModelMismatchError as error:
             raise HTTPException(status_code=409, detail=str(error)) from error
         if not matches:

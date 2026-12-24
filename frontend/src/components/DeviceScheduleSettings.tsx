@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { localDate, readDeviceSchedule, saveDeviceSchedule, type ScheduleEvent } from '../deviceSchedule'
+import { randomId } from '../randomId'
 
 type Props = {
   onClose: () => void
@@ -28,7 +29,7 @@ export default function DeviceScheduleSettings({ onClose, onChange, initialItems
 
   function save(event: FormEvent) {
     event.preventDefault()
-    const item = { ...editing, id: editing.id || crypto.randomUUID(), title: editing.title.trim() }
+    const item = { ...editing, id: editing.id || randomId(), title: editing.title.trim() }
     void persist(editing.id ? items.map((saved) => saved.id === item.id ? item : saved) : [...items, item])
   }
 

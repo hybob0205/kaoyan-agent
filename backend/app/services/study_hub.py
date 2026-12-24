@@ -102,7 +102,7 @@ def practice_context(message: str) -> str:
     terms = [term for term in TOPICS if term in message]
     if "线代" in message:
         terms.append("线性代数")
-    year_match = re.search(r"20\d{2}", message)
+    year_match = re.search(r"(?<!\d)(20\d{2})(?!\s*(?:考研|届))", message)
     if year_match:
         items = [item for item in items if str(item["year"]) == year_match.group()]
     ranked = sorted(

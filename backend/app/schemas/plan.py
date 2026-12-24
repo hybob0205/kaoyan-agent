@@ -52,6 +52,16 @@ class TaskUpdateRequest(BaseModel):
     status: TaskStatus | None = None
     priority: int | None = Field(default=None, ge=1, le=3)
 
+    @field_validator("title")
+    @classmethod
+    def title_not_blank(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        title = value.strip()
+        if not title:
+            raise ValueError("任务标题不能为空")
+        return title
+
 
 class TaskCreateRequest(BaseModel):
     subject: Subject

@@ -250,3 +250,19 @@ def test_bundled_app_uses_agent_model_without_exposing_key(client: TestClient, m
     streamed = client.post("/api/model-config/chat/completions", headers=headers, json={**payload, "stream": True})
     assert streamed.status_code == 200
     assert "你好" in streamed.text
+
+
+def test_short_api_key_is_masked_and_undecryptable_key_does_not_500(client: TestClient) -> None:
+    token = register(client, "model-mask")
+    headers = {"Authorization": f"Bearer {token}"}
+    saved = client.post("/api/model-config/profiles", headers=headers, json={
+        "expected_version": 0, "name": "短密钥", "provider": "openai_compatible",
+        "base_url": "https://api.example.com/v1", "model": "demo", "embedding_model": "",
+        "temperature": 0.2, "api_key": "abc",
+    })
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["items"][0]["api_key_masked"] == "••••"
+    assert "abc" not in saved.text
+
+    from app.api import model_config
+    assert model_config._mask_secret("not-a-valid-fernet-token") == (True, "（需重新保存）")

@@ -16,3 +16,12 @@ test('learning records typeset matrices and integrals instead of exposing TeX co
   assert.match(html, /aria-hidden="true"/)
   assert.doesNotMatch(html.replace(/<annotation[^>]*>[\s\S]*?<\/annotation>/g, ''), /\\begin\{pmatrix\}|\\iint/)
 })
+
+test('study hub links include cs408 without double wrapping or touching code spans', () => {
+  const input = '去 /study-hub/cs408.html#review 练题；已链接 [408](/study-hub/cs408.html#practice) 与 ` /study-hub/math.html ` 保持原样'
+  const out = prepareMathMarkdown(input)
+  assert.match(out, /\[\/study-hub\/cs408\.html#review\]\(\/study-hub\/cs408\.html#review\)/)
+  assert.match(out, /\[408\]\(\/study-hub\/cs408\.html#practice\)/)
+  assert.doesNotMatch(out, /\[\[/)
+  assert.match(out, /` \/study-hub\/math\.html `/)
+})

@@ -60,12 +60,14 @@
     const originalFetch = window.fetch.bind(window)
     window.fetch = async (input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-      if (!url.endsWith('/chat/completions') || !init || String(init.method || 'GET').toUpperCase() !== 'POST') return originalFetch(input, init)
+      const pathname = (() => { try { return new URL(url, location.href).pathname } catch { return url } })()
+      if (!pathname.endsWith('/chat/completions') || !init || String(init.method || 'GET').toUpperCase() !== 'POST') return originalFetch(input, init)
+      const plainHeaders = init.headers instanceof Headers ? Object.fromEntries(init.headers.entries()) : Array.isArray(init.headers) ? Object.fromEntries(init.headers) : { ...(init.headers || {}) }
       const body = JSON.parse(String(init.body || '{}'))
       if (body.stream === true) {
         let listener
         let closed = false
-        const id = crypto.randomUUID()
+        const id = globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
         const encoder = new TextEncoder()
         const stream = new ReadableStream({
           async start(controller) {
@@ -85,7 +87,7 @@
                 }
                 controller.enqueue(encoder.encode(`data: ${payload}\n\n`))
               })
-              await window.Capacitor.nativePromise('ModelStream', 'start', { id, url, headers: { ...init.headers, Accept: 'text/event-stream, application/json' }, body: JSON.stringify(body) })
+              await window.Capacitor.nativePromise('ModelStream', 'start', { id, url, headers: { ...plainHeaders, Accept: 'text/event-stream, application/json' }, body: JSON.stringify(body) })
             } catch (error) { if (!closed) { closed = true; controller.error(error) } void listener?.remove() }
           },
           cancel() { closed = true; void listener?.remove() },
@@ -93,7 +95,7 @@
         return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })
       }
       const response = await window.Capacitor.nativePromise('CapacitorHttp', 'request', {
-        url, method: 'POST', headers: { ...init.headers, Accept: 'application/json' }, data: body,
+        url, method: 'POST', headers: { ...plainHeaders, Accept: 'application/json' }, data: body,
         connectTimeout: 15000, readTimeout: 90000,
       })
       return new Response(typeof response.data === 'string' ? response.data : JSON.stringify(response.data), {

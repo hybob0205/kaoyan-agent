@@ -1,0 +1,75 @@
+/* Keep tablet layouts spacious while preserving the existing study-room identity. */
+@media (min-width: 761px) and (max-width: 1024px) {
+  .sidebar {
+    position: sticky;
+    z-index: 10;
+    inset: 0 auto auto;
+    width: 100%;
+    height: auto;
+    padding: max(12px, env(safe-area-inset-top)) 24px 10px;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 14px 26px;
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .brand { font-size: 17px; }
+  .brandmark { width: 38px; height: 38px; }
+  .nav-label, .side-bottom { display: none; }
+  .sidebar nav {
+    display: flex;
+    justify-content: flex-end;
+    gap: 4px;
+  }
+  .sidebar nav a { min-height: 44px; padding: 11px 12px; white-space: nowrap; }
+  main {
+    max-width: 1080px;
+    margin: 0 auto;
+    padding: 30px clamp(24px, 5vw, 54px) calc(28px + env(safe-area-inset-bottom));
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  button, select, input { touch-action: manipulation; }
+  .sidebar nav a, .sidebar button, .primary, .secondary, .quiet, .light-button {
+    min-height: 44px;
+  }
+  #reviewDialog[open] {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    padding: max(18px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+    border: 0;
+    border-radius: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  #reviewDialog .dialog-top { flex: none; margin-bottom: 16px; }
+  #reviewDialog #reviewBody { min-height: 0; flex: 1; overflow: auto; overscroll-behavior: contain; }
+  #reviewDialog .review-question { font-size: 18px; line-height: 1.85; padding: clamp(18px, 4vw, 30px); }
+  #reviewDialog .review-choice { min-height: 52px; padding: 14px 16px; font-size: 16px; }
+  #reviewDialog .review-answer { font-size: 16px; line-height: 1.8; padding: 18px; }
+  #reviewDialog #reviewActions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    flex: none;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(0, 1fr));
+    gap: 10px;
+    margin: 14px calc(-1 * max(20px, env(safe-area-inset-right))) 0 calc(-1 * max(20px, env(safe-area-inset-left)));
+    padding: 12px max(20px, env(safe-area-inset-right)) 0 max(20px, env(safe-area-inset-left));
+    background: var(--white);
+    border-top: 1px solid var(--line);
+  }
+  #reviewDialog #reviewActions button { min-height: 52px; font-size: 15px; }
+  #reviewDialog #reviewActions .delete { margin-left: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #reviewDialog[open] { scroll-behavior: auto; }
+}
